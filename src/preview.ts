@@ -7,7 +7,7 @@ type SampleJob = {
   remote: boolean; locations: { label: string }[];
   salary: { currency: string; period: string; max: number | null } | null;
 };
-type Page = { sample: { size: number }; jobs: SampleJob[]; next_cursor: string | null };
+type Page = { sample: { size: number; refreshed_at: string }; jobs: SampleJob[]; next_cursor: string | null };
 
 /** Keep the sample out of the store so it can never enter the judge or apply queues. */
 export async function preview(rules: Rules, load = getJson) {
@@ -15,9 +15,12 @@ export async function preview(rules: Rules, load = getJson) {
   const seen = new Set<number>();
   const counts = new Map<string, { total: number; alone: number }>();
   let passed = 0;
+  let refreshedAt: string | undefined;
   for (;;) {
     const page = await load(url.href) as Page;
     if (!Array.isArray(page.jobs) || !Number.isInteger(page.sample?.size)) throw new Error('Invalid jobs sample');
+    refreshedAt ??= page.sample.refreshed_at;
+    if (page.sample.refreshed_at !== refreshedAt) throw new Error('The daily sample refreshed. Run again.');
     const before = seen.size;
     for (const job of page.jobs) {
       if (seen.has(job.id)) continue;
@@ -42,7 +45,8 @@ export async function preview(rules: Rules, load = getJson) {
         counts.set(reason, count);
       }
     }
-    if (!page.next_cursor || seen.size >= page.sample.size) break;
+    if (seen.size === page.sample.size) break;
+    if (!page.next_cursor || seen.size > page.sample.size) throw new Error('Incomplete jobs sample. Run again.');
     if (seen.size === before) throw new Error('Jobs sample pagination stalled');
     url.searchParams.set('cursor', page.next_cursor);
   }

@@ -11,8 +11,8 @@ test('preview uses local pay rules, counts sole exclusions and screens each samp
   const result = await preview({ ...DEFAULT_RULES, payFloor: 100_000 }, async (url) => {
     urls.push(url);
     return urls.length === 1
-      ? { sample: { size: 3 }, jobs: [job], next_cursor: 'p+2' }
-      : { sample: { size: 3 }, jobs: [job, { ...job, id: 2, remote: false },
+      ? { sample: { size: 3, refreshed_at: 'today' }, jobs: [job], next_cursor: 'p+2' }
+      : { sample: { size: 3, refreshed_at: 'today' }, jobs: [job, { ...job, id: 2, remote: false },
           { ...job, id: 3, salary: null }], next_cursor: null };
   });
   assert.deepEqual(urls, [
@@ -27,7 +27,7 @@ test('preview uses local pay rules, counts sole exclusions and screens each samp
 
 test('preview stops if another page brings no new postings', async () => {
   await assert.rejects(preview(DEFAULT_RULES, async () => ({
-    sample: { size: 2 }, jobs: [job], next_cursor: 'same',
+    sample: { size: 2, refreshed_at: 'today' }, jobs: [job], next_cursor: 'same',
   })), /pagination stalled/);
 });
 
@@ -36,8 +36,22 @@ test('preview compares weekly ceilings to the annual floor, even without a minim
     ...job, id, salary: { currency: 'USD', period: 'WEEK', min: 0, max },
   });
   const result = await preview({ ...DEFAULT_RULES, payFloor: 104_000 }, async () => ({
-    sample: { size: 2 }, jobs: [weekly(1, 2_000), weekly(2, 1_999)], next_cursor: null,
+    sample: { size: 2, refreshed_at: 'today' }, jobs: [weekly(1, 2_000), weekly(2, 1_999)], next_cursor: null,
   }));
   assert.equal(result.passed, 1);
   assert.deepEqual(result.counts.get('below-floor'), { total: 1, alone: 1 });
+});
+
+test('preview rejects an incomplete sample instead of reporting partial counts', async () => {
+  await assert.rejects(preview(DEFAULT_RULES, async () => ({
+    sample: { size: 2, refreshed_at: 'today' }, jobs: [job], next_cursor: null,
+  })), /incomplete/i);
+});
+
+test('preview never combines postings from different daily samples', async () => {
+  let id = 0;
+  await assert.rejects(preview(DEFAULT_RULES, async () => ({
+    sample: { size: 2, refreshed_at: ++id === 1 ? 'yesterday' : 'today' },
+    jobs: [{ ...job, id }], next_cursor: id === 1 ? 'next' : null,
+  })), /refreshed/i);
 });
